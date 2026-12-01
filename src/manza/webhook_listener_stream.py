@@ -175,11 +175,17 @@ class WebhookListenerStream:
     ) -> None:
         self._client = client
         self._url = self._target_url(client.base_url, stream_url)
+        try:
+            httpx.URL(self._url)
+        except httpx.InvalidURL as err:
+            raise ManzaArgumentError("webhook listener stream_url is not a URL") from err
         self._last_id = last_event_id
         self._opened = False
         self._connected_at = 0.0
 
     def __iter__(self) -> Generator[ListenerFrame, None, ListenerClosed]:
+        # Each iteration is a fresh run: a refused first connect raises.
+        self._opened = False
         backoff = BACKOFF_INITIAL
         while True:
             wait = backoff

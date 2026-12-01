@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from typing import Any
 
 from ..response import ManzaResponse
-from ..webhook_listener_stream import ListenerFrame, WebhookListenerStream
+from ..webhook_listener_stream import ListenerClosed, ListenerFrame, WebhookListenerStream
 from .base import ResourceBase
 
 
@@ -66,7 +66,7 @@ class WebhookListeners(ResourceBase):
         listener: ManzaResponse | Mapping[str, Any] | str,
         *,
         last_event_id: str | None = None,
-    ) -> Iterator[ListenerFrame]:
+    ) -> Generator[ListenerFrame, None, ListenerClosed]:
         """GET {stream_url}: iterates the session's server-sent event stream,
         yielding a ``ListenerEvent`` per webhook (its ``body`` the exact JSON text
         to forward), then a ``ListenerClosed`` when the session is closed,
@@ -101,8 +101,9 @@ class WebhookListeners(ResourceBase):
         ``stream_url`` gives only its path and query, so the API key never
         leaves the API host (staging answers with a legacy host). A 429, a 5xx
         or a transport error after the stream first opened is retried. An
-        exception raised in the loop body propagates as it is, and the
-        connection closes with the iterator.
+        exception raised in the loop body propagates as it is. The connection
+        closes with the generator: call its ``close()`` to stop early while
+        still holding it.
         """
         stream = WebhookListenerStream(
             self._client, _stream_url_of(listener), last_event_id=last_event_id
