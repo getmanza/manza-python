@@ -7,6 +7,7 @@ script returns (a dropped stream). Requests are recorded as header dicts
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import threading
@@ -78,6 +79,9 @@ class SseStubServer:
 
     def stop(self) -> None:
         self._stopped.set()
+        # Wakes a blocked accept() on Linux, where close() alone does not.
+        with contextlib.suppress(OSError):
+            self._server.shutdown(socket.SHUT_RDWR)
         self._server.close()
         self._thread.join(timeout=5)
 

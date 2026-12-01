@@ -149,7 +149,7 @@ def test_any_other_403_stays_a_plain_forbidden_error():
     try:
         with pytest.raises(ManzaForbiddenError) as info:
             client.entity.get()
-        assert not isinstance(info.value, ManzaEntityRestrictedError)
+        assert type(info.value) is ManzaForbiddenError
     finally:
         client.close()
 

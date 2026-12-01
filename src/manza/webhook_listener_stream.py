@@ -5,6 +5,7 @@ server-sent event stream (beta) over the client's httpx connection. Built by
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Generator, Iterator
 from contextlib import closing
@@ -60,6 +61,9 @@ class ListenerClosed:
 
 ListenerFrame = ListenerEvent | ListenerClosed
 
+_LINE_END = re.compile(rb"\r\n|\r|\n")
+_BOM = b"\xef\xbb\xbf"
+
 
 class _FrameParser:
     """Parses server-sent events from the chunks of one connection. ``last_id``
@@ -68,16 +72,29 @@ class _FrameParser:
     def __init__(self, last_id: str | None) -> None:
         self.last_id = last_id
         self._buffer = b""
+        self._started = False
+        self._skip_lf = False
         self._reset()
 
     def feed(self, chunk: bytes) -> Iterator[ListenerFrame]:
         """Yields a ListenerEvent per webhook frame and a ListenerClosed for
-        listener_closed; skips comments (heartbeats) and any other event."""
+        listener_closed; skips comments (heartbeats) and any other event. Lines
+        end in CRLF, LF or a lone CR; a leading byte order mark is skipped."""
         self._buffer += chunk
-        while (newline := self._buffer.find(b"\n")) != -1:
-            raw, self._buffer = self._buffer[:newline], self._buffer[newline + 1 :]
+        if not self._started:
+            if _BOM.startswith(self._buffer):
+                return  # too short to tell yet
+            self._buffer = self._buffer.removeprefix(_BOM)
+            self._started = True
+        # A CR that ended the last chunk may have been the first half of a CRLF.
+        if self._skip_lf and self._buffer:
+            self._buffer = self._buffer.removeprefix(b"\n")
+            self._skip_lf = False
+        while (end := _LINE_END.search(self._buffer)) is not None:
+            self._skip_lf = end.group() == b"\r" and end.end() == len(self._buffer)
+            raw, self._buffer = self._buffer[: end.start()], self._buffer[end.end() :]
             try:
-                line = raw.decode("utf-8").removesuffix("\r")
+                line = raw.decode("utf-8")
             except UnicodeDecodeError as err:
                 raise ManzaError(f"malformed frame: {err}") from err
             if line:

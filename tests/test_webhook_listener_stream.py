@@ -352,3 +352,38 @@ def test_is_lazy_reading_frames_only_as_they_are_asked_for(serve):
 
     assert server.requests == []
     assert next(events).id == "dlv_1"
+
+
+# SSE allows CRLF, LF and a lone CR as line ends, and a stream may open with a
+# UTF-8 byte order mark.
+@pytest.mark.parametrize("eol", ["\r\n", "\r"])
+def test_reads_frames_ended_by_crlf_or_a_lone_cr(serve, eol):
+    server = serve(
+        sse.stream(webhook_frame("1").replace("\n", eol), CLOSED_FRAME.replace("\n", eol))
+    )
+
+    events = list(stream_for(serve, server))
+
+    assert [type(e) for e in events] == [ListenerEvent, ListenerClosed]
+    assert events[0].stream_id == "1"
+    assert events[0].body == BODY_JSON
+
+
+def test_skips_a_leading_byte_order_mark_keeping_the_first_frames_id(serve):
+    server = serve(sse.stream("﻿" + webhook_frame("7"), CLOSED_FRAME))
+
+    events = list(stream_for(serve, server))
+
+    assert events[0].stream_id == "7"
+
+
+def test_reads_a_crlf_split_across_two_writes_as_one_line_end(serve):
+    frame = webhook_frame("3").replace("\n", "\r\n")
+    cut = frame.index("\r\n") + 1  # between the CR and the LF of the first line
+
+    server = serve(sse.stream(frame[:cut], frame[cut:], CLOSED_FRAME))
+
+    events = list(stream_for(serve, server))
+
+    assert [type(e) for e in events] == [ListenerEvent, ListenerClosed]
+    assert events[0].stream_id == "3"

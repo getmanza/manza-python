@@ -24,28 +24,27 @@ request migrations). Additive: no SDK signature changed.
   `type` `state_error`).
 - `client.webhook_endpoints.retry_failed(id)`: queues the endpoint's failed
   deliveries of the last 7 days (at most 500), 202 `{status: "queued", count}`.
-- **Beta:** listen sessions. `client.webhook_listeners.create(events=,
-  authorizer=)` (201 `{id, events, authorizer, expires_at, stream_url,
-  signing_secret}`), `close(id)` (`DELETE`), and `stream(listener,
-  last_event_id=)`, a lazy iterator over the session's server-sent event
-  stream, read over the client's existing httpx connection (no new
-  dependency). It yields a `ListenerEvent` (`id`, `event_type`, `event_id`,
-  `body` as the exact JSON text, `stream_id`) per `webhook` frame, then a
-  `ListenerClosed` (`id`, `reason`) that ends it. A dropped connection is
-  reopened with `Last-Event-ID` (backoff 0.5s to 10s, at least a 429's
-  `Retry-After`); a refused connect, a first connect that fails, a
-  non-event-stream answer or a malformed frame (a `webhook` frame missing a
-  non-empty `id`, `event_type`, `event_id` or `body`, or a `listener_closed`
-  frame whose data is not a JSON object) raises, and a redirect is never
-  followed. The stream is read on the client's base URL: an absolute
-  `stream_url` gives only its path and query, so the API key never leaves the
-  API host. Needs the new API key scope `webhook_listeners:write`
-  (`WebhookListeners.SCOPE`). As in manza-ruby, `ListenerClosed` is yielded
-  (Go ends silently) and the base host is kept (Go refuses a `stream_url` on
-  another host, which staging's `staging.zazu.ma` answer trips). Python
-  idiom: the iterator ends after yielding `ListenerClosed` (where Ruby also
-  returns it), and a blank `stream_url` or one without a path raises
-  `ManzaArgumentError` when `stream` is called, before any iteration.
+- **Beta:** listen sessions, for a local tool that needs the entity's webhook
+  events without a public endpoint. Needs the new API key scope
+  `webhook_listeners:write` (`WebhookListeners.SCOPE`).
+  - `client.webhook_listeners.create(events=, authorizer=)`: 201 `{id, events,
+    authorizer, expires_at, stream_url, signing_secret}`. `close(id)`:
+    `DELETE`, 204.
+  - `client.webhook_listeners.stream(listener, last_event_id=)`: a lazy
+    iterator over the session's server-sent events, read over the client's
+    httpx connection (no new dependency). It yields a `ListenerEvent` (`id`,
+    `event_type`, `event_id`, `body` as the exact JSON text, `stream_id`) per
+    webhook, then a `ListenerClosed` (`id`, `reason`) that ends it.
+  - Reconnects: a dropped connection is reopened with `Last-Event-ID`,
+    backing off from 0.5s to 10s and waiting at least a 429's `Retry-After`.
+  - Errors: a refused connect raises the `ManzaError` subclass for its
+    status, a first connect that fails `ManzaConnectionError`, and a
+    non-event-stream answer or a malformed frame `ManzaError`. A blank
+    `stream_url`, or one without a path, raises `ManzaArgumentError` when
+    `stream` is called.
+  - Security: the stream is read on the client's base URL (an absolute
+    `stream_url` gives only its path and query) and never follows a redirect,
+    so the API key never leaves the API host.
 - `ManzaEntityRestrictedError`, a `ManzaForbiddenError` raised for a 403 whose
   `type` is `entity_restricted`: staff keep the entity read-only and every
   endpoint refuses until they lift it.

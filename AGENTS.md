@@ -32,7 +32,10 @@ manza.invoices.list()
 manza.payment_links.cancel(id)
 manza.webhook_endpoints.list()
 manza.webhook_deliveries.list(endpoint_id, status="failed")
-manza.webhook_listeners.create(events=[])   # beta; for event in .stream(listener): ...; .close(id)
+listener = manza.webhook_listeners.create(events=[]).body   # beta listen session
+for event in manza.webhook_listeners.stream(listener):      # ListenerEvent..., then ListenerClosed
+    ...
+manza.webhook_listeners.close(listener["id"])
 manza.checkout_sessions.create(...)
 
 # Beneficiaries and external accounts
