@@ -11,6 +11,7 @@ from manza import (
     ManzaConfigurationError,
     ManzaConflictError,
     ManzaConnectionError,
+    ManzaEntityRestrictedError,
     ManzaForbiddenError,
     ManzaNotFoundError,
     ManzaPlanLimitReachedError,
@@ -120,6 +121,35 @@ def test_conflict_error_payment_id_defaults_to_none():
         with pytest.raises(ManzaConflictError) as info:
             client.entity.get()
         assert info.value.payment_id is None
+    finally:
+        client.close()
+
+
+# The API's body verbatim (getmanza/app app/controllers/api/base_controller.rb),
+# sent on every endpoint while staff keep the entity read-only.
+def test_403_entity_restricted_maps_to_entity_restricted_error_a_forbidden_error():
+    client = _client_with_response(
+        403, body=b'{"error":{"type":"entity_restricted","message":"Entity is restricted"}}'
+    )
+    try:
+        with pytest.raises(ManzaEntityRestrictedError) as info:
+            client.entity.get()
+        assert isinstance(info.value, ManzaForbiddenError)
+        assert info.value.status == 403
+        assert info.value.type == "entity_restricted"
+        assert info.value.message == "Entity is restricted"
+    finally:
+        client.close()
+
+
+def test_any_other_403_stays_a_plain_forbidden_error():
+    client = _client_with_response(
+        403, body=b'{"error":{"type":"insufficient_scope","message":"Missing scope"}}'
+    )
+    try:
+        with pytest.raises(ManzaForbiddenError) as info:
+            client.entity.get()
+        assert not isinstance(info.value, ManzaEntityRestrictedError)
     finally:
         client.close()
 

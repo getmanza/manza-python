@@ -1,4 +1,4 @@
-"""Mirrors lib/manza/errors.rb. Eleven-class hierarchy shared across SDKs."""
+"""Mirrors lib/manza/errors.rb. Twelve-class hierarchy shared across SDKs."""
 
 from __future__ import annotations
 
@@ -47,6 +47,13 @@ class ManzaAuthenticationError(ManzaError):
 
 class ManzaForbiddenError(ManzaError):
     """HTTP 403."""
+
+
+class ManzaEntityRestrictedError(ManzaForbiddenError):
+    """HTTP 403 with `type` "entity_restricted": staff keep the entity read-only,
+    so every endpoint refuses until the restriction is lifted. Retrying does not
+    help; contact Manza support.
+    """
 
 
 class ManzaNotFoundError(ManzaError):

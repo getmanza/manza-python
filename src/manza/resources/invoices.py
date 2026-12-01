@@ -55,6 +55,12 @@ class Invoices(ResourceBase):
         ``account`` (``id``, ``name``, ``currency_code``, and ``rib`` in Morocco
         or ``account_number`` in South Africa) and ``payment_link`` once one
         exists. A plan that caps invoices raises ``ManzaPlanLimitReachedError``.
+        A ``reference`` over 64 characters raises ``ManzaValidationError``
+        (``param`` "reference").
+
+        A key holding ``invoices:auto_approve`` gets the invoice ``approved`` at
+        once; with a ``send_to_email`` it is also sent (``sent``, ``sent_at``
+        set), without one it stays ``approved`` with ``sent_at`` None.
         """
         return self.http_post("api/invoices", body=attributes)
 
@@ -68,15 +74,38 @@ class Invoices(ResourceBase):
         return self.http_patch(self.encode_path("api/invoices", id), body=attributes)
 
     def send_invoice(self, id: str) -> ManzaResponse:
+        """POST /api/invoices/:id/send
+
+        Emails an ``approved`` or ``overdue`` invoice (an overdue one stays
+        ``overdue`` and gets ``sent_at``). An invoice without a usable
+        ``send_to_email`` raises ``ManzaValidationError`` (422, ``param``
+        "send_to_email") and is left as it was. The address can be set only
+        while the invoice is editable (draft, pending_approval or declined: on
+        ``create`` or ``update``); an approved or overdue one without it can
+        only be marked as paid or cancelled.
+        """
         return self.http_post(self.encode_path("api/invoices", id, "send"))
 
     def mark_as_paid(self, id: str) -> ManzaResponse:
+        """POST /api/invoices/:id/mark_as_paid
+
+        Takes a ``sent``, ``overdue`` or unsent ``approved`` invoice. A credit
+        note raises ``ManzaValidationError`` (``state_error``).
+        """
         return self.http_post(self.encode_path("api/invoices", id, "mark_as_paid"))
 
     def cancel(self, id: str) -> ManzaResponse:
         return self.http_post(self.encode_path("api/invoices", id, "cancel"))
 
     def credit_note(self, id: str) -> ManzaResponse:
+        """POST /api/invoices/:id/credit_note
+
+        A credit note's ``due_date`` is always None (an update that sets one
+        raises ``ManzaValidationError``), and its ``status`` is one of draft,
+        pending_approval, declined, approved, sent or cancelled. Cancelling one
+        in ``pending_approval`` raises ``ManzaValidationError``
+        (``state_error``).
+        """
         return self.http_post(self.encode_path("api/invoices", id, "credit_note"))
 
     def delete(self, id: str) -> ManzaResponse:

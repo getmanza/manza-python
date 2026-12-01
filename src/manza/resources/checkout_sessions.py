@@ -17,7 +17,9 @@ class CheckoutSessions(ResourceBase):
 
         Besides the required account_id, amount, success_url and cancel_url,
         accepts customer_name, collect_billing_address and billing_address.
-        Responses carry settled_at and transaction; ``status`` can be
-        ``clearing`` (paid, awaiting settlement).
+        Responses carry settled_at, ``reversed_amount`` (a decimal string: what
+        refunds and chargebacks took back) and transaction, whose ``reversals``
+        lists each refund or chargeback (see ``manza.Reversal``); ``status`` can
+        be ``clearing`` (paid, awaiting settlement).
         """
         return self.http_post("api/checkout_sessions", body=attributes)

@@ -61,6 +61,60 @@ client = Manza(api_key="sk_live_...", base_url="https://za.manza.finance")
 
 The replay tests run against the staging host `https://ma.manza.dev`.
 
+## Webhook endpoints and deliveries
+
+```python
+client.webhook_endpoints.retry_failed("01a0...")  # 202 {status: "queued", count}: failed deliveries of the last 7 days
+
+client.webhook_deliveries.list("01a0...", status="failed")  # an endpoint's deliveries
+client.webhook_deliveries.get("01a5...")                     # adds payload and response_body
+client.webhook_deliveries.retry("01a5...")                   # 202; one that has not failed raises ManzaValidationError (state_error)
+```
+
+`event_type` is an open string. `manza.webhook_events` names the reversal events
+(`PAYMENT_LINK_REFUNDED`, `CHECKOUT_SESSION_CHARGED_BACK`, …; the `*_DISPUTE_OPENED`
+ones are South Africa only, and every one is sent only to an endpoint that subscribes
+to it by name). Their `data.reversal`, and each entry of a checkout session's
+`transaction.reversals` (once paid; an unpaid session's `transaction` is None), carries
+open-string `kind`, `status` and `resolution`, with the values known today in
+`manza.Reversal`. Payment links and checkout sessions carry `reversed_amount`.
+
+## Listen sessions (beta)
+
+A copy of the entity's webhook events streamed to a local tool, with no public endpoint
+(what `manza listen` uses). Needs the `webhook_listeners:write` scope;
+`authorizer=True` also mirrors transfer-authorization challenges and needs
+`transfers:authorize`. Beta: this surface may change in a minor release.
+
+```python
+import time
+
+from manza import ListenerClosed, ListenerEvent, webhook
+
+listener = client.webhook_listeners.create(events=["payment_link.paid"]).body  # [] = every event; 12h session
+
+for event in client.webhook_listeners.stream(listener):
+    if isinstance(event, ListenerEvent):  # id (delivery), event_type, event_id, body (the exact JSON text), stream_id
+        timestamp = int(time.time())
+        signature = webhook.sign(payload=event.body, timestamp=timestamp, secret=listener["signing_secret"])
+        # POST event.body to the local server with X-Manza-Signature / X-Manza-Timestamp
+    elif isinstance(event, ListenerClosed):  # reason: closed, revoked or key_changed; the stream ends here
+        print("listen session", event.reason)
+
+client.webhook_listeners.close(listener["id"])
+```
+
+The stream reconnects a dropped connection with `Last-Event-ID` (0.5s to 10s backoff,
+honouring a 429's `Retry-After`), so no frame the server still keeps (about 5 minutes)
+is lost or repeated; pass `last_event_id=` to resume after a `stream_id` from an earlier
+run. It raises, ending the stream, on a refused connect with the class for its status
+(`ManzaForbiddenError` for the API's 403, which also answers a reconnect to an expired
+session, `ManzaAuthenticationError` for a 401, and on the first connect
+`ManzaRateLimitError` or `ManzaServerError` too), on a first connect that fails
+(`ManzaConnectionError`), and on a malformed frame. The stream is read on the
+client's base URL (an absolute `stream_url` gives only its path), so the key never leaves
+the API host. The iterator is lazy: the connection opens on the first `next()`.
+
 ## Beneficiaries and trusted payees
 
 ```python
@@ -216,10 +270,13 @@ for invoice in client.invoices.list().auto_paging_iter():
 
 ## Errors
 
-Eleven concrete subclasses; discriminate with `isinstance`. `ManzaValidationError`
+Twelve concrete subclasses; discriminate with `isinstance`. `ManzaValidationError`
 covers 400 and 422; its subclass `ManzaPlanLimitReachedError` covers a 422
 whose `type` is `plan_limit_reached` (exposing `kind`, `current` and `max`; do
-not retry it). `ManzaConflictError` covers 409 and exposes `payment_id`:
+not retry it). `ManzaForbiddenError` covers 403; its subclass
+`ManzaEntityRestrictedError` covers `type` `entity_restricted`, sent on every
+endpoint while staff keep the entity read-only. `ManzaConflictError` covers 409
+and exposes `payment_id`:
 
 ```python
 from manza import (

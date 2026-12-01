@@ -29,3 +29,11 @@ def test_get(make_client):
     assert "settled_at" in response.body
     assert "transaction" in response.body
     assert "billing_address" in response.body
+
+
+# Read-only, so it can share the get cassette. The fixture session is never
+# paid: its `transaction`, and so `transaction.reversals`, is None.
+def test_get_passes_reversed_amount_through(make_client):
+    manza = make_client(["checkout_sessions/get"])
+    response = manza.checkout_sessions.get(FIXTURE_IDS["MANZA_FIXTURE_CHECKOUT_SESSION_ID"])
+    assert isinstance(response.body["reversed_amount"], str)
