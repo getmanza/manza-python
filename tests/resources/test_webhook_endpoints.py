@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from manza import Page
+import pytest
+
+from manza import ManzaValidationError, Page
 from tests.fixture_ids import FIXTURE_IDS
 
 
@@ -54,6 +56,26 @@ def test_regenerate_secret(make_client):
     manza = make_client(["webhook_endpoints/regenerate_secret"])
     response = manza.webhook_endpoints.regenerate_secret(FIXTURE_IDS["MANZA_FIXTURE_WEBHOOK_ID"])
     assert response.success
+
+
+# The seeded endpoint has no failed delivery yet (one fails only after ~28h of
+# retries), so this records the answer's shape with count 0.
+def test_retry_failed_answers_202_queued_with_the_count_of_failed_deliveries_it_queued(
+    make_client,
+):
+    manza = make_client(["webhook_endpoints/retry_failed"])
+    response = manza.webhook_endpoints.retry_failed(FIXTURE_IDS["MANZA_FIXTURE_WEBHOOK_ID"])
+    assert response.status == 202
+    assert response.body == {"status": "queued", "count": 0}
+
+
+# Before enable turns it back on.
+def test_retry_failed_on_a_disabled_endpoint_raises_validation_error_state_error(make_client):
+    manza = make_client(["webhook_endpoints/retry_failed_disabled"])
+    with pytest.raises(ManzaValidationError) as info:
+        manza.webhook_endpoints.retry_failed(FIXTURE_IDS["MANZA_FIXTURE_DISABLED_WEBHOOK_ID"])
+    assert info.value.status == 422
+    assert info.value.type == "state_error"
 
 
 def test_enable(make_client):

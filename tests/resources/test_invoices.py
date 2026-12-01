@@ -24,15 +24,15 @@ def test_get(make_client):
 
 # Fixed dates keep the recorded body stable. The API refuses an issue date in a
 # month before the entity's newest invoice number (the fixture entity has one in
-# November 2026) or more than a month ahead.
+# November 2026, maybe December by now) or more than a month ahead.
 def test_create_an_invoice_paid_into_the_account_asking_for_a_payment_link(make_client):
     manza = make_client(["invoices/create"], body_match="exact")
     response = manza.invoices.create(
         customer_id=FIXTURE_IDS["MANZA_FIXTURE_CUSTOMER_ID"],
         account_id=FIXTURE_IDS["MANZA_FIXTURE_ACCOUNT_ID"],
         currency_code="MAD",
-        issue_date="2026-11-14",
-        due_date="2026-12-14",
+        issue_date="2026-12-01",
+        due_date="2026-12-31",
         generate_payment_link=True,
         items=[{"description": "SDK fixture line", "quantity": 1, "unit_price": "100.00"}],
     )
@@ -79,6 +79,26 @@ def test_create_with_a_non_boolean_generate_payment_link_raises_validation_error
         )
     assert info.value.status == 400
     assert "generate_payment_link" in info.value.message
+
+
+# A reference holds at most 64 characters; a longer one is refused and nothing
+# is created.
+def test_create_with_a_reference_over_64_characters_raises_validation_error_with_param_reference(
+    make_client,
+):
+    manza = make_client(["invoices/create_long_reference"], body_match="exact")
+    with pytest.raises(ManzaValidationError) as info:
+        manza.invoices.create(
+            customer_id=FIXTURE_IDS["MANZA_FIXTURE_CUSTOMER_ID"],
+            account_id=FIXTURE_IDS["MANZA_FIXTURE_ACCOUNT_ID"],
+            currency_code="MAD",
+            issue_date="2026-12-01",
+            due_date="2026-12-31",
+            reference="R" * 65,
+            items=[{"description": "SDK fixture line", "quantity": 1, "unit_price": "100.00"}],
+        )
+    assert info.value.status == 422
+    assert info.value.param == "reference"
 
 
 def test_update(make_client):

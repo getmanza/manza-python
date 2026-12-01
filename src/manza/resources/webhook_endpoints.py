@@ -49,5 +49,15 @@ class WebhookEndpoints(ResourceBase):
     def enable(self, id: str) -> ManzaResponse:
         return self.http_post(self.encode_path("api/webhook_endpoints", id, "enable"))
 
+    def retry_failed(self, id: str) -> ManzaResponse:
+        """POST /api/webhook_endpoints/:id/retry_failed
+
+        Queues the endpoint's failed deliveries of the last 7 days again (at
+        most 500): 202 ``{status: "queued", count}``. A disabled endpoint raises
+        ``ManzaValidationError`` with ``type`` "state_error". One delivery:
+        ``webhook_deliveries.retry``.
+        """
+        return self.http_post(self.encode_path("api/webhook_endpoints", id, "retry_failed"))
+
     def disable(self, id: str) -> ManzaResponse:
         return self.http_post(self.encode_path("api/webhook_endpoints", id, "disable"))

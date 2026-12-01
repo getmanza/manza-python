@@ -16,6 +16,7 @@ from .errors import (
     ManzaConfigurationError,
     ManzaConflictError,
     ManzaConnectionError,
+    ManzaEntityRestrictedError,
     ManzaError,
     ManzaForbiddenError,
     ManzaNotFoundError,
@@ -35,7 +36,9 @@ from .resources.payee_trust_requests import PayeeTrustRequests
 from .resources.payment_links import PaymentLinks
 from .resources.payments import Payments
 from .resources.transfer_authorizer import TransferAuthorizer
+from .resources.webhook_deliveries import WebhookDeliveries
 from .resources.webhook_endpoints import WebhookEndpoints
+from .resources.webhook_listeners import WebhookListeners
 from .response import ManzaResponse
 
 # Morocco production. South Africa is https://za.manza.finance.
@@ -80,7 +83,10 @@ class Manza:
         self.payment_links = PaymentLinks(self)
         self.payments = Payments(self)
         self.transfer_authorizer = TransferAuthorizer(self)
+        self.webhook_deliveries = WebhookDeliveries(self)
         self.webhook_endpoints = WebhookEndpoints(self)
+        # Listen sessions (beta).
+        self.webhook_listeners = WebhookListeners(self)
 
     @property
     def transfer_drafts(self) -> Payments:
@@ -125,13 +131,7 @@ class Manza:
         headers: dict[str, str] | None = None,
     ) -> ManzaResponse:
         url = self._build_url(path, params)
-        request_headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "User-Agent": USER_AGENT,
-            "Accept": "application/json",
-        }
-        if self.api_version:
-            request_headers["Manza-Version"] = self.api_version
+        request_headers = self._default_headers("application/json")
         if headers:
             request_headers.update(headers)
 
@@ -155,6 +155,21 @@ class Manza:
         if response.success:
             return response
         raise _build_error(response)
+
+    def _default_headers(self, accept: str) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "User-Agent": USER_AGENT,
+            "Accept": accept,
+        }
+        if self.api_version:
+            headers["Manza-Version"] = self.api_version
+        return headers
+
+    def _error_for(self, raw: httpx.Response) -> ManzaError:
+        """The ManzaError subclass for a non-2xx response read outside
+        ``request`` (the listen stream)."""
+        return _build_error(ManzaResponse(raw, _parse_body(raw)))
 
     def _build_url(self, path: str, params: dict[str, Any] | None) -> str:
         trimmed = path.lstrip("/")
@@ -211,6 +226,8 @@ def _build_error(response: ManzaResponse) -> ManzaError:
     status = response.status
     if status == 401:
         return ManzaAuthenticationError(message or "Authentication failed", **opts)
+    if status == 403 and payload.get("type") == "entity_restricted":
+        return ManzaEntityRestrictedError(message or "Entity is restricted", **opts)
     if status == 403:
         return ManzaForbiddenError(message or "Forbidden", **opts)
     if status == 404:

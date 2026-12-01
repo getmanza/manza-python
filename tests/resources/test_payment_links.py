@@ -18,6 +18,13 @@ def test_get(make_client):
     assert isinstance(response.body["id"], str)
 
 
+# Read-only, so it can share the get cassette.
+def test_get_passes_reversed_amount_through(make_client):
+    manza = make_client(["payment_links/get"])
+    response = manza.payment_links.get(FIXTURE_IDS["MANZA_FIXTURE_PAYMENT_LINK_ID"])
+    assert isinstance(response.body["reversed_amount"], str)
+
+
 def test_create(make_client):
     manza = make_client(["payment_links/create"])
     response = manza.payment_links.create(

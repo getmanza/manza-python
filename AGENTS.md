@@ -31,6 +31,11 @@ manza.customers.create(...)
 manza.invoices.list()
 manza.payment_links.cancel(id)
 manza.webhook_endpoints.list()
+manza.webhook_deliveries.list(endpoint_id, status="failed")
+listener = manza.webhook_listeners.create(events=[]).body   # beta listen session
+for event in manza.webhook_listeners.stream(listener):      # ListenerEvent..., then ListenerClosed
+    ...
+manza.webhook_listeners.close(listener["id"])
 manza.checkout_sessions.create(...)
 
 # Beneficiaries and external accounts
@@ -58,7 +63,8 @@ manza.transfer_authorizer.get()        # status, suspension_reason, limits; 404:
 ```
 
 - `Page` (generic `Page[T]`) is cursor-based with a hard cap of 100 per page (`MAX_PER_PAGE`); `auto_paging_iter()` chases cursors.
-- Error model: an 11-class `ManzaError` hierarchy (`ManzaArgumentError`, `ManzaConfigurationError`, `ManzaConnectionError`, `ManzaAuthenticationError`, `ManzaForbiddenError`, `ManzaNotFoundError`, `ManzaValidationError`, `ManzaPlanLimitReachedError`, `ManzaConflictError`, `ManzaRateLimitError`, `ManzaServerError`). Discriminate via `isinstance(err, ManzaValidationError)`, never status-code matching. 400 and 422 map to `ManzaValidationError`; a 422 with `type` `plan_limit_reached` maps to its subclass `ManzaPlanLimitReachedError` (`kind`, `current`, `max`, since 2.0); 409 maps to `ManzaConflictError`, which carries `payment_id` for a duplicate transfer-draft `client_reference`.
+- Error model: a 12-class `ManzaError` hierarchy (`ManzaArgumentError`, `ManzaConfigurationError`, `ManzaConnectionError`, `ManzaAuthenticationError`, `ManzaForbiddenError`, `ManzaEntityRestrictedError`, `ManzaNotFoundError`, `ManzaValidationError`, `ManzaPlanLimitReachedError`, `ManzaConflictError`, `ManzaRateLimitError`, `ManzaServerError`). Discriminate via `isinstance(err, ManzaValidationError)`, never status-code matching. 400 and 422 map to `ManzaValidationError`; a 422 with `type` `plan_limit_reached` maps to its subclass `ManzaPlanLimitReachedError` (`kind`, `current`, `max`, since 2.0); 409 maps to `ManzaConflictError`, which carries `payment_id` for a duplicate transfer-draft `client_reference`; a 403 with `type` `entity_restricted` maps to `ManzaEntityRestrictedError`, a `ManzaForbiddenError` (since 2.1).
+- `webhook_listeners.stream` (beta) reads the listen session's server-sent events over the client's httpx connection (`src/manza/webhook_listener_stream.py`). It always reads on the client's `base_url` (an absolute `stream_url` gives only its path and query), never follows a redirect, and is tested against a local socket (`tests/sse_stub_server.py`): SSE is not in cassettes.
 - `payments.authorize` raises `ManzaArgumentError` locally on a blank signature (before any HTTP call), because the API counts it as a failed attempt.
 - `manza.transfer_authorization` (`signature_input`, `sign`, `payee_for`) is the HMAC-SHA256 signer for authorization challenges. Pure functions, no HTTP. Since 2.0 it builds only the v2 input (`manza.transfer-authorization.v2`, `transfer_method` last, `""` when None); clients pinned to `Manza-Version: 2026-03-27` stay on 1.x.
 - `manza.webhook` (`verify`, `construct_event`, `sign`) checks `X-Manza-Signature` deliveries, tested with the fixed vector shared across SDKs. `verify` returns `False` on any bad delivery and never raises; `construct_event` raises the existing `ManzaArgumentError` (no new error class).
@@ -75,13 +81,13 @@ manza.transfer_authorizer.get()        # status, suspension_reason, limits; 404:
 ## Critical rules
 
 - **Never call a live Manza API** from tests, scripts or Claude sessions. Tests replay manza-ruby's cassettes only. Live staging calls create real transfers and approval requests for the team. Only manza-ruby records cassettes.
-- **Cassettes come from the manza-ruby release pinned in `PINNED_TAG`** (currently `v2.0.0`; bump it deliberately). `python scripts/fetch_cassettes.py` downloads `cassettes-vX.Y.Z.tar.gz` (the pinned tag, or pass a tag) into `tests/fixtures/cassettes/`, which is git-ignored.
+- **Cassettes come from the manza-ruby release pinned in `PINNED_TAG`** (currently `v2.1.0`; bump it deliberately). `python scripts/fetch_cassettes.py` downloads `cassettes-vX.Y.Z.tar.gz` (the pinned tag, or pass a tag) into `tests/fixtures/cassettes/`, which is git-ignored.
 - **Cassette contract.**
   - Cassettes are recorded against `https://ma.manza.dev` (`REPLAY_BASE_URL` in `tests/fixture_ids.py`).
   - Load one cassette per test: `payments/authorize` vs `authorize_same_key`, and `create` vs `create_duplicate`, share method + URI, so loading both makes the wrong one match.
-  - The matcher always compares method + scheme + host + path + sorted query params. Body matching is off by default and opt-in per test via `make_client([...], body_match=...)`: `"exact"` compares the recorded body byte for byte (request bodies are serialized compactly in recorded key order, like Ruby's `JSON.generate`); `"without_signature"` compares parsed JSON minus its `signature` key. The four authorize cassettes (`payments/authorize`, `authorize_same_key`, `authorize_bad_signature`, `authorize_new_payee`) use `"without_signature"`; the payment create/decline, invoice create/update, beneficiary and payee-trust-request cassettes use `"exact"`.
+  - The matcher always compares method + scheme + host + path + sorted query params. Body matching is off by default and opt-in per test via `make_client([...], body_match=...)`: `"exact"` compares the recorded body byte for byte (request bodies are serialized compactly in recorded key order, like Ruby's `JSON.generate`); `"without_signature"` compares parsed JSON minus its `signature` key. The four authorize cassettes (`payments/authorize`, `authorize_same_key`, `authorize_bad_signature`, `authorize_new_payee`) use `"without_signature"`; the payment create/decline, invoice create/update/create_long_reference, beneficiary, payee-trust-request and webhook listener create/close cassettes use `"exact"`.
   - Cassette responses carry no `Content-Length`.
-  - `tests/fixture_ids.py` must stay identical to manza-ruby's `spec/support/fixture_ids.rb` (34 entries). Placeholders must equal what VCR scrubbed the real IDs to.
+  - `tests/fixture_ids.py` must stay identical to manza-ruby's `spec/support/fixture_ids.rb` (35 entries). Placeholders must equal what VCR scrubbed the real IDs to.
 - **Replay mismatch** (`No cassette interaction matched ...`): load one cassette per test, refetch stale cassettes (`python scripts/fetch_cassettes.py`), check path, query and host (`https://ma.manza.dev`) and, for body-matched tests, the compact recorded-order body. Fix the SDK, never the cassette; a genuinely new request shape is re-recorded in manza-ruby and released first.
 - **Public API break** is made only on purpose, named in the changelog and released as a major version.
 - **Hosts.** Default `https://ma.manza.finance`; South Africa `https://za.manza.finance`; staging and cassettes `https://ma.manza.dev`.

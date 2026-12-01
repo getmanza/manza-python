@@ -10,6 +10,10 @@ from .base import ResourceBase
 
 
 class PaymentLinks(ResourceBase):
+    """Standalone payment links (not attached to an invoice). Responses carry
+    ``reversed_amount``, a decimal string: what refunds and chargebacks took
+    back from the link's payments."""
+
     def list(
         self,
         *,
