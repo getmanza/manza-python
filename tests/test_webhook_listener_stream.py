@@ -269,12 +269,11 @@ def test_refuses_a_2xx_that_is_not_an_event_stream_without_retrying(serve):
 def test_never_follows_a_redirect(serve):
     elsewhere = serve(sse.stream(CLOSED_FRAME))
     server = serve(sse.status(302, headers={"Location": f"{elsewhere.base_url}{TOKEN_PATH}"}))
-    client = client_for(
-        serve, server, http_client=httpx.Client(follow_redirects=True)
-    )
+    with httpx.Client(follow_redirects=True) as http:
+        client = client_for(serve, server, http_client=http)
 
-    with pytest.raises(ManzaError) as info:
-        list(WebhookListenerStream(client, TOKEN_PATH))
+        with pytest.raises(ManzaError) as info:
+            list(WebhookListenerStream(client, TOKEN_PATH))
     assert info.value.status == 302
     assert len(server.requests) == 1
     assert elsewhere.requests == []
@@ -390,7 +389,12 @@ def test_reads_a_crlf_split_across_two_writes_as_one_line_end(serve):
     frame = webhook_frame("3").replace("\n", "\r\n")
     cut = frame.index("event: webhook\r") + len("event: webhook\r")  # between its CR and LF
 
-    server = serve(sse.stream(frame[:cut], frame[cut:], CLOSED_FRAME))
+    def script(sock: socket.socket) -> None:
+        sock.sendall(sse.STREAM_HEADER + frame[:cut].encode())
+        time.sleep(0.05)  # two reads, so the cut stays between CR and LF
+        sock.sendall((frame[cut:] + CLOSED_FRAME).encode())
+
+    server = serve(script)
 
     events = list(stream_for(serve, server))
 
